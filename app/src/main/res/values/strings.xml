@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MIDI Piano Touch</string>
+    <string name="service_description">Recebe as notas do piano MIDI e toca na tela nas posições das teclas que você calibrou.</string>
+</resources>
