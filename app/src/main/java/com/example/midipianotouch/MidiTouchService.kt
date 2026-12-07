@@ -47,12 +47,15 @@ class MidiTouchService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
 
     private var midiManager: MidiManager? = null
-    private var device: MidiDevice? = null
-    private var port: MidiOutputPort? = null
-    private var currentDeviceId = -1
 
-    var deviceName: String? = null
-        private set
+    private class OpenPiano(val device: MidiDevice, val port: MidiOutputPort, val name: String)
+
+    // id do dispositivo -> piano aberto
+    private val openPianos = HashMap<Int, OpenPiano>()
+    private val opening = HashSet<Int>()
+
+    val deviceName: String?
+        get() = if (openPianos.isEmpty()) null else openPianos.values.joinToString(", ") { it.name }
 
     // nota MIDI -> [x, y] em pixels da tela
     private val keyMap = HashMap<Int, FloatArray>()
@@ -97,7 +100,7 @@ class MidiTouchService : AccessibilityService() {
         stopCalibration()
         handler.removeCallbacksAndMessages(null)
         midiManager?.unregisterDeviceCallback(deviceCallback)
-        closeDevice()
+        closeAllDevices()
         instance = null
     }
 
@@ -105,16 +108,29 @@ class MidiTouchService : AccessibilityService() {
 
     private val deviceCallback = object : MidiManager.DeviceCallback() {
         override fun onDeviceAdded(info: MidiDeviceInfo) {
-            if (device == null) openDevice(info)
+            openDevice(info)
         }
 
         override fun onDeviceRemoved(info: MidiDeviceInfo) {
-            if (info.id == currentDeviceId) closeDevice()
+            closeDevice(info.id)
         }
     }
 
+    // A "Porta USB periférica Android" é um dispositivo interno do sistema, não o piano.
+    private fun isRealPiano(info: MidiDeviceInfo): Boolean {
+        if (info.outputPortCount < 1) return false
+        if (info.type != MidiDeviceInfo.TYPE_USB && info.type != MidiDeviceInfo.TYPE_BLUETOOTH) return false
+        val props = info.properties
+        val name = (props.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "").lowercase()
+        val maker = (props.getString(MidiDeviceInfo.PROPERTY_MANUFACTURER) ?: "").lowercase()
+        if (name.contains("peripheral") || name.contains("perif")) return false
+        if (maker == "android") return false
+        return true
+    }
+
     private fun openDevice(info: MidiDeviceInfo) {
-        if (device != null || info.outputPortCount < 1) return
+        if (!isRealPiano(info)) return
+        if (openPianos.containsKey(info.id) || !opening.add(info.id)) return
         midiManager?.openDevice(
             info,
             MidiManager.OnDeviceOpenedListener { dev -> onDeviceOpened(info, dev) },
@@ -123,34 +139,30 @@ class MidiTouchService : AccessibilityService() {
     }
 
     private fun onDeviceOpened(info: MidiDeviceInfo, dev: MidiDevice?) {
+        opening.remove(info.id)
         if (dev == null) return
-        if (device != null) {
-            dev.close()
-            return
-        }
         val p = dev.openOutputPort(0)
         if (p == null) {
             dev.close()
             return
         }
         p.connect(receiver)
-        device = dev
-        port = p
-        currentDeviceId = info.id
-        deviceName = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Dispositivo MIDI"
+        val name = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Dispositivo MIDI"
+        openPianos[info.id] = OpenPiano(dev, p, name)
     }
 
-    private fun closeDevice() {
+    private fun closeDevice(id: Int) {
+        val o = openPianos.remove(id) ?: return
         try {
-            port?.disconnect(receiver)
-            port?.close()
-            device?.close()
+            o.port.disconnect(receiver)
+            o.port.close()
+            o.device.close()
         } catch (_: Exception) {
         }
-        port = null
-        device = null
-        currentDeviceId = -1
-        deviceName = null
+    }
+
+    private fun closeAllDevices() {
+        for (id in openPianos.keys.toList()) closeDevice(id)
     }
 
     private val receiver = object : MidiReceiver() {
