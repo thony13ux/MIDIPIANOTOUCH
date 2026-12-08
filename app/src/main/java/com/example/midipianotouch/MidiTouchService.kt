@@ -112,20 +112,56 @@ class MidiTouchService : AccessibilityService() {
         }
 
         override fun onDeviceRemoved(info: MidiDeviceInfo) {
+            failed.remove(info.id)
             closeDevice(info.id)
         }
     }
 
+    private val failed = HashMap<Int, String>()
+
+    private fun typeName(t: Int): String = when (t) {
+        MidiDeviceInfo.TYPE_USB -> "USB"
+        MidiDeviceInfo.TYPE_BLUETOOTH -> "Bluetooth"
+        MidiDeviceInfo.TYPE_VIRTUAL -> "virtual"
+        else -> "tipo $t"
+    }
+
+    // Devolve o motivo de ignorar o dispositivo, ou null se ele deve ser usado.
     // A "Porta USB periférica Android" é um dispositivo interno do sistema, não o piano.
-    private fun isRealPiano(info: MidiDeviceInfo): Boolean {
-        if (info.outputPortCount < 1) return false
-        if (info.type != MidiDeviceInfo.TYPE_USB && info.type != MidiDeviceInfo.TYPE_BLUETOOTH) return false
+    private fun ignoreReason(info: MidiDeviceInfo): String? {
+        if (info.outputPortCount < 1) return "sem porta de saída"
+        if (info.type != MidiDeviceInfo.TYPE_USB && info.type != MidiDeviceInfo.TYPE_BLUETOOTH) {
+            return "não é USB nem Bluetooth"
+        }
         val props = info.properties
         val name = (props.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "").lowercase()
         val maker = (props.getString(MidiDeviceInfo.PROPERTY_MANUFACTURER) ?: "").lowercase()
-        if (name.contains("peripheral") || name.contains("perif")) return false
-        if (maker == "android") return false
-        return true
+        if (name.contains("peripheral") || name.contains("perif")) return "porta interna do Android"
+        if (maker == "android") return "fabricante Android"
+        return null
+    }
+
+    private fun isRealPiano(info: MidiDeviceInfo): Boolean = ignoreReason(info) == null
+
+    /** Texto para a tela: todos os dispositivos MIDI que o Android mostra e o que o app fez com cada um. */
+    fun diagnostics(): String {
+        val mm = midiManager ?: return "(MIDI indisponível)"
+        @Suppress("DEPRECATION")
+        val list = mm.devices
+        if (list.isEmpty()) return "Nenhum dispositivo MIDI visível para o Android."
+        return list.joinToString("\n") { info ->
+            val p = info.properties
+            val name = p.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "?"
+            val maker = p.getString(MidiDeviceInfo.PROPERTY_MANUFACTURER) ?: "?"
+            val status = when {
+                openPianos.containsKey(info.id) -> "ABERTO"
+                opening.contains(info.id) -> "abrindo..."
+                failed.containsKey(info.id) -> "FALHOU: ${failed[info.id]}"
+                else -> ignoreReason(info)?.let { "ignorado ($it)" } ?: "aguardando"
+            }
+            "• $name [$maker] ${typeName(info.type)}, saídas ${info.outputPortCount}, " +
+                "entradas ${info.inputPortCount}: $status"
+        }
     }
 
     private fun openDevice(info: MidiDeviceInfo) {
@@ -140,9 +176,13 @@ class MidiTouchService : AccessibilityService() {
 
     private fun onDeviceOpened(info: MidiDeviceInfo, dev: MidiDevice?) {
         opening.remove(info.id)
-        if (dev == null) return
+        if (dev == null) {
+            failed[info.id] = "o Android não abriu o dispositivo"
+            return
+        }
         val p = dev.openOutputPort(0)
         if (p == null) {
+            failed[info.id] = "porta de saída 0 indisponível"
             dev.close()
             return
         }

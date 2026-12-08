@@ -17,6 +17,7 @@ class MainActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
+    private lateinit var devicesText: TextView
 
     private val refresh = object : Runnable {
         override fun run() {
@@ -54,6 +55,16 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, pad)
         }
         column.addView(status)
+
+        column.addView(TextView(this).apply {
+            text = "Dispositivos MIDI vistos pelo Android:"
+            textSize = 14f
+        })
+        devicesText = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, 0, 0, pad)
+        }
+        column.addView(devicesText)
 
         column.addView(makeButton("1. Ativar serviço de acessibilidade") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -96,6 +107,7 @@ class MainActivity : Activity() {
 
     private fun updateStatus() {
         val service = MidiTouchService.instance
+        devicesText.text = service?.diagnostics() ?: "(serviço desativado)"
         status.text = if (service == null) {
             "Serviço: DESATIVADO\nPiano: -\nTeclas calibradas: -"
         } else {
