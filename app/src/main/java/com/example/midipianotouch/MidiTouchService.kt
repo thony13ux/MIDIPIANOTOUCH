@@ -127,17 +127,13 @@ class MidiTouchService : AccessibilityService() {
     }
 
     // Devolve o motivo de ignorar o dispositivo, ou null se ele deve ser usado.
-    // A "Porta USB periférica Android" é um dispositivo interno do sistema, não o piano.
+    // A "Porta USB periférica Android" é usada de propósito: com o tablet no modo USB "MIDI",
+    // as notas do piano chegam por ela.
     private fun ignoreReason(info: MidiDeviceInfo): String? {
         if (info.outputPortCount < 1) return "sem porta de saída"
         if (info.type != MidiDeviceInfo.TYPE_USB && info.type != MidiDeviceInfo.TYPE_BLUETOOTH) {
             return "não é USB nem Bluetooth"
         }
-        val props = info.properties
-        val name = (props.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "").lowercase()
-        val maker = (props.getString(MidiDeviceInfo.PROPERTY_MANUFACTURER) ?: "").lowercase()
-        if (name.contains("peripheral") || name.contains("perif")) return "porta interna do Android"
-        if (maker == "android") return "fabricante Android"
         return null
     }
 
@@ -187,7 +183,9 @@ class MidiTouchService : AccessibilityService() {
             return
         }
         p.connect(receiver)
-        val name = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Dispositivo MIDI"
+        val raw = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Dispositivo MIDI"
+        val low = raw.lowercase()
+        val name = if (low.contains("peripheral") || low.contains("perif")) "Piano via USB (modo MIDI)" else raw
         openPianos[info.id] = OpenPiano(dev, p, name)
     }
 
